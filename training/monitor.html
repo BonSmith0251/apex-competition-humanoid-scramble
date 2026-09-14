@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Humanoid · Training monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1018;--panel:#131c29;--line:#283445;--text:#eef3f9;--muted:#99abc1;--green:#61deb3;--blue:#74a9ff;--orange:#ffbf70;--red:#ff8495}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:1480px;margin:auto;padding:32px}header{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:26px}.eyebrow{color:var(--green);font-size:11px;letter-spacing:2px;text-transform:uppercase;font-weight:700}h1{font-size:30px;letter-spacing:-1px;margin:5px 0}h2{font-size:16px;margin:0}p{margin:7px 0;color:var(--muted)}button,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 13px;cursor:pointer}button:hover{border-color:var(--green)}button:focus-visible,select:focus-visible{outline:2px solid var(--green)}.right{text-align:right}.muted,small{color:var(--muted)}small{font-size:12px}.queue{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}.job{padding:20px;text-align:left;position:relative;min-height:110px}.job.selected{border-color:var(--green);background:#14272b}.job strong{font-size:16px;display:block;margin:7px 0}.badge{font-size:11px;letter-spacing:.6px;text-transform:uppercase;font-weight:700;color:var(--muted)}.completed{color:var(--green)}.running{color:var(--blue)}.needs_attention{color:var(--orange)}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0}.card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:19px}.card .value{font-size:28px;font-weight:650;letter-spacing:-.7px;margin:5px 0}.card .label{font-size:12px;color:var(--muted)}.card small{display:block}.split{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;margin:18px 0}.sectionline{display:flex;justify-content:space-between;align-items:center;gap:12px}.stages{display:flex;gap:6px;margin:18px 0 9px}.stage{flex:1;border-top:3px solid var(--line);padding-top:8px;font-size:11px;color:var(--muted)}.stage.done{border-color:var(--green);color:var(--green)}.stage.current{border-color:var(--blue);color:var(--text)}progress{width:100%;height:7px;border:0;border-radius:5px;margin:14px 0 5px;accent-color:var(--blue)}progress::-webkit-progress-bar{background:var(--line);border-radius:5px}progress::-webkit-progress-value{background:var(--blue);border-radius:5px}.alert{padding:12px 16px;border:1px solid #735834;background:#2a2218;color:#f1c48a;border-radius:8px;margin:15px 0}.hidden{display:none!important}.chart{height:240px;margin-top:12px;position:relative}.chart svg{width:100%;height:100%;overflow:visible}.chart text{font:11px system-ui;fill:var(--muted)}.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:5px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:16px}.metric strong{display:block;font-size:22px}.metric span{font-size:12px;color:var(--muted)}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:14px}th{text-align:left;font-weight:500;color:var(--muted)}td,th{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}footer{display:flex;justify-content:space-between;gap:15px;color:var(--muted);font-size:12px;margin-top:24px}.empty{display:flex;align-items:center;justify-content:center;color:var(--muted);height:100%}code{font-size:11px;overflow-wrap:anywhere}#connection{color:var(--green)}@media(max-width:1000px){.grid{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:1fr}}@media(max-width:640px){main{padding:18px}header,footer{display:block}.right{text-align:left;margin-top:15px}.queue{grid-template-columns:1fr}.job{min-height:0;padding:13px}.metrics{grid-template-columns:repeat(2,1fr)}h1{font-size:25px}.card{padding:13px}.card .value{font-size:23px}}
+</style>
+</head>
+<body><main>
+<header><div><div class="eyebrow">Humanoid learning lab</div><h1>Training monitor</h1><p>Walking, obstacle navigation, and physical interaction.</p></div><div class="right"><div id="connection" role="status">Connecting…</div><small id="freshness">Samples every 60 seconds</small><div style="margin-top:10px"><button id="refresh">Refresh view</button></div></div></header>
+<div id="error" class="alert hidden" role="alert"></div>
+<div id="queue" class="queue"></div>
+<div id="content" class="hidden">
+<div class="sectionline"><h2 id="title"></h2><span class="muted" id="process"></span></div>
+<div id="notice" class="alert hidden"></div>
+<div class="grid">
+<div class="card"><div class="label">Latest evaluation success</div><div class="value" id="success">—</div><small id="success-sub"></small></div>
+<div class="card"><div class="label">Optimizer updates</div><div class="value" id="updates">—</div><small id="updates-sub"></small></div>
+<div class="card"><div class="label">Remaining training budget · ETA</div><div class="value" id="eta">—</div><small id="eta-sub"></small></div>
+<div class="card"><div class="label">GPU utilization · whole device</div><div class="value" id="gpu">—</div><small id="gpu-sub"></small></div>
+</div>
+<div class="split">
+<div class="panel"><h2>Curriculum progress</h2><div id="stages" class="stages"></div><progress id="budget" max="100" value="0"></progress><small id="budget-sub"></small><p id="eta-note"></p><small>Stage advancement requires two passing evaluations. Skill completion time cannot be predicted from the update budget.</small></div>
+<div class="panel"><div class="sectionline"><h2>Latest evaluation</h2><small id="eval-sub"></small></div><div id="metrics" class="metrics"></div><p id="targets"></p></div>
+</div>
+<div class="split">
+<div class="panel"><div class="sectionline"><h2>Success, failures & retention</h2><small>Evaluation history · optimizer updates</small></div><div id="success-chart" class="chart"></div><div id="success-legend" class="legend"></div></div>
+<div class="panel"><div class="sectionline"><h2 id="skill-chart-title">Skill measurements</h2><small>Evaluation history · optimizer updates</small></div><div id="skill-chart" class="chart"></div><div id="skill-legend" class="legend"></div></div>
+</div>
+<div class="split">
+<div class="panel"><h2>GPU utilization over time</h2><div id="gpu-chart" class="chart"></div><small>One sample per minute · shared device usage · retained across monitor restarts</small></div>
+<div class="panel"><h2>Optimizer update time</h2><div id="pace-chart" class="chart"></div><small>Seconds per update · selected training run · excludes evaluation time</small></div>
+</div>
+<div class="panel"><div class="sectionline"><h2>Recent evaluations</h2><small>Newest first · hover chart points for values</small></div><div class="tablewrap"><table><thead><tr><th>Update</th><th>Stage</th><th>Success</th><th>Failure</th><th>Retention</th><th>Distance</th><th>Arm contact</th><th>Box movement</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+<div class="split"><div class="panel"><h2>Saved artifacts</h2><div id="artifacts"></div><p><code id="directory"></code></p></div><div class="panel"><h2>Monitor service</h2><p id="service"></p><p id="queue-service"></p><small>Independent background process. Data collection continues when this page is closed. Read-only local access; training uses its existing process.</small></div></div>
+</div>
+<footer><span>MuJoCo Warp · Recurrent PPO · RTX Blackwell</span><span id="stamp"></span></footer>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id), names={walking_balance:'Walking & balance',obstacle_navigation:'Obstacle navigation',pushing_arm_support:'Pushing & arm support'};
+const colors={green:'#61deb3',blue:'#74a9ff',red:'#ff8495',orange:'#ffbf70'};
+let data=null,selected=null,busy=false;
+const pretty=s=>(s||'Awaiting stage').replaceAll('_',' ');
+const num=(n,d=0)=>Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
+const pct=n=>Number.isFinite(n)?num(n*100,1)+'%':'—';
+const duration=s=>!Number.isFinite(s)?'Awaiting data':s<60?'< 1 min':s<3600?Math.ceil(s/60)+' min':Math.floor(s/3600)+'h '+Math.ceil(s%3600/60)+'m';
+const date=t=>Number.isFinite(t)?new Date(t*1000).toLocaleString():'—';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function set(id,text){$(id).textContent=text}
+function metric(label,value){return `<div class="metric"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`}
+function chart(id,rows,series,{time=false,max=null,threshold=null}={}){
+ const width=620,height=230,left=47,right=16,top=16,bottom=35,w=width-left-right,h=height-top-bottom;
+ const good=rows.filter(r=>Number.isFinite(r.x));const vals=good.flatMap(r=>series.map(s=>r[s.key]).filter(Number.isFinite));
+ if(!vals.length){$(id).innerHTML='<div class="empty">Waiting for samples</div>';return}
+ let x0=Math.min(...good.map(r=>r.x)),x1=Math.max(...good.map(r=>r.x));if(x0===x1){x0-=time?60:1;x1+=time?60:1}
+ const yMax=max??Math.max(1,...vals,threshold??0)*1.12;
+ const X=x=>left+(x-x0)/(x1-x0)*w,Y=y=>top+h-y/yMax*h;
+ let svg=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(series.map(s=>s.name).join(', '))} chart">`;
+ for(let i=0;i<=4;i++){const y=yMax*i/4;svg+=`<line x1="${left}" x2="${width-right}" y1="${Y(y)}" y2="${Y(y)}" stroke="#283445"/><text x="${left-8}" y="${Y(y)+4}" text-anchor="end">${num(y,yMax<5?1:0)}</text>`}
+ for(let i=0;i<=4;i++){const x=x0+(x1-x0)*i/4;const label=time?new Date(x*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):num(x);svg+=`<text x="${X(x)}" y="${height-10}" text-anchor="middle">${esc(label)}</text>`}
+ if(threshold!==null)svg+=`<line x1="${left}" x2="${width-right}" y1="${Y(threshold)}" y2="${Y(threshold)}" stroke="#99abc1" stroke-dasharray="5 5"><title>Current stage success target: ${threshold}%</title></line>`;
+ // Separate stage segments: a harder stage can lower success without a regression in the earlier skill.
+ for(const s of series){let segment=[];let lastStage=null;const flush=()=>{if(segment.length)svg+=`<polyline fill="none" stroke="${s.color}" stroke-width="2" points="${segment.join(' ')}"/>`;segment=[]};
+  for(const r of good){if(!Number.isFinite(r[s.key])){flush();continue}if(lastStage!==null&&r.stage!==lastStage)flush();segment.push(`${X(r.x)},${Y(r[s.key])}`);lastStage=r.stage;
+   svg+=`<circle cx="${X(r.x)}" cy="${Y(r[s.key])}" r="3" fill="${s.color}"><title>${esc(s.name)}: ${num(r[s.key],2)}${esc(s.unit||'')} · ${esc(time?date(r.x):'update '+num(r.x))}${r.stage?' · '+esc(pretty(r.stage)):''}</title></circle>`;
+  }flush();}
+ $(id).innerHTML=svg+'</svg>';
+}
+function legend(id,series){$(id).innerHTML=series.map(s=>`<span><i class="dot" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}
+function render(){
+ if(!data?.jobs?.length)return;
+ if(!selected)selected=(data.jobs.find(j=>j.state==='running')||data.jobs.find(j=>j.state==='needs_attention')||data.jobs.at(-1)).id;
+ $('content').classList.remove('hidden');
+ $('queue').innerHTML=data.jobs.map((j,i)=>`<button class="job ${j.id===selected?'selected':''}" data-job="${esc(j.id)}" aria-pressed="${j.id===selected}"><span class="badge ${esc(j.state)}">${i+1} / ${data.jobs.length} · ${esc(pretty(j.state))}</span><strong>${esc(names[j.id]||pretty(j.id))}</strong><small>${esc(pretty(j.status.stage))}</small></button>`).join('');
+ const j=data.jobs.find(j=>j.id===selected)||data.jobs[0],s=j.status,e=j.last_evaluation||{},g=data.gpu,a=j.args||{},eta=j.eta;
+ set('title',names[j.id]||pretty(j.id));set('process',j.alive?`Process ${s.pid} alive · status ${duration(j.status_age_seconds)} old`:j.state==='completed'?'Curriculum passed · process exited':`Process inactive · ${pretty(s.state)}`);
+ const notices=[];if(j.state==='needs_attention')notices.push('Training is inactive or needs attention. Check its status and logs before resuming.');
+ if(j.alive&&j.status_age_seconds>180)notices.push('No status update for '+duration(j.status_age_seconds)+'. The process is alive; it may be evaluating or stalled.');
+ if(j.id==='pushing_arm_support'&&e.success===0)notices.push(`Latest evaluation: 0% task success. Arm contact ${num(e.arm_contact_steps,1)} steps; box movement ${num(e.box_displacement,3)} m. Forward distance alone does not pass this skill.`);
+ $('notice').classList.toggle('hidden',!notices.length);set('notice',notices.join(' '));
+ set('success',pct(e.success));set('success-sub',`Target ${pct(j.pass_rate)} · ${num(e.episodes)} evaluation episodes`);
+ set('updates',num(s.completed_updates));set('updates-sub',`${num(s.transitions)} transitions · ${num(a.envs)} parallel environments`);
+ set('eta',j.state==='completed'?'Completed':j.state!=='running'?'No active ETA':duration(eta.seconds));
+ set('eta-sub',j.state==='completed'?'All curriculum stages passed':eta.estimated_end?'Budget estimate: '+date(eta.estimated_end):'Requires live training measurements');
+ set('gpu',Number.isFinite(g.utilization)?num(g.utilization)+'%':'Unavailable');
+ set('gpu-sub',g.error?'GPU telemetry unavailable':`${num(g.memory_used_mb/1024,1)} / ${num(g.memory_total_mb/1024,1)} GiB · ${num(g.temperature_c)} °C · ${num(g.power_w)} W`);
+ $('stages').innerHTML=j.stages.map((st,i)=>`<div class="stage ${j.state==='completed'||i<s.stage_index?'done':i===s.stage_index?'current':''}">${i+1}. ${esc(pretty(st.name))}</div>`).join('');
+ const used=eta.update_limit?Math.min(100,(s.completed_updates||0)/eta.update_limit*100):0;
+ $('budget').value=used;set('budget-sub',`${num(used,1)}% of update budget used · ${num(s.completed_updates)} / ${num(eta.update_limit)} updates`);
+ set('eta-note',j.state==='completed'?'This curriculum passed its evaluation gates.':`${eta.basis}. The run can finish sooner on success or stop at its time limit.`);
+ set('eval-sub',`Update ${num(e.completed_updates)} · ${pretty(e.stage)}`);
+ $('metrics').innerHTML=metric('Failure rate',pct(e.failure))+metric('Walking retention',pct(e.walking_retention))+metric('Mean distance',num(e.distance,2)+' m')+metric('Arm contact',Number.isFinite(e.arm_contact_steps)?num(e.arm_contact_steps,1)+' steps':'—')+metric('Box movement',Number.isFinite(e.box_displacement)?num(e.box_displacement,3)+' m':'—')+metric('Simulation glitches',pct(e.glitch));
+ if(Number.isFinite(e.contact_rate))$('metrics').innerHTML+=metric('Episodes with arm contact',pct(e.contact_rate))+metric('Final wrist-to-box gap',num(e.wrist_distance,3)+' m')+metric('Push criterion met',j.current_stage?.push_distance>0?pct(e.push_rate):'Not required');
+ const target=j.current_stage||{};
+ set('targets',j.id==='pushing_arm_support'?`Per-episode goals: ≥ ${target.contact_steps??'—'} contact steps${target.push_distance>0?' and ≥ '+target.push_distance+' m arm-driven box movement':''}, plus ${target.interaction_only?'an upright hold':'upright goal arrival'}. Walking retention ≥ ${pct(j.retention_target)}. Metrics above are episode averages.`:j.retention_target?`Walking retention must remain ≥ ${pct(j.retention_target)}. Zero simulation glitches required.`:'Success includes upright balance and stage-specific walking tolerances.');
+ const rows=j.evaluations.map(e=>({...e,x:e.completed_updates,success:Number.isFinite(e.success)?e.success*100:null,failure:Number.isFinite(e.failure)?e.failure*100:null,walking_retention:Number.isFinite(e.walking_retention)?e.walking_retention*100:null,contact_rate:Number.isFinite(e.contact_rate)?e.contact_rate*100:null}));
+ const rates=[{key:'success',name:'Success %',color:colors.green},{key:'failure',name:'Failure %',color:colors.red}];
+ if(rows.some(r=>Number.isFinite(r.walking_retention)))rates.push({key:'walking_retention',name:'Walking retention %',color:colors.blue});
+ if(j.id==='pushing_arm_support'&&rows.some(r=>Number.isFinite(r.contact_rate)))rates.push({key:'contact_rate',name:'Episodes with arm contact %',color:colors.orange});
+ chart('success-chart',rows,rates,{max:100,threshold:j.pass_rate*100});legend('success-legend',rates);
+ const contact=j.id==='pushing_arm_support';
+ const skills=contact?[{key:'box_displacement',name:'Box movement (m)',color:colors.green,unit:' m'},{key:'arm_contact_steps',name:'Arm contact (steps)',color:colors.orange,unit:' steps'}]:[{key:'distance',name:'Distance (m)',color:colors.blue,unit:' m'}];
+ set('skill-chart-title',contact?'Arm contact & box movement':'Distance traveled');chart('skill-chart',j.evaluations.map(e=>({...e,x:e.completed_updates})),skills);legend('skill-legend',skills);
+ chart('gpu-chart',data.history.map(p=>({x:p.time,usage:p.gpu?.utilization})),[{key:'usage',name:'GPU utilization',color:colors.green,unit:'%'}],{time:true,max:100});
+ chart('pace-chart',data.history.filter(p=>p.job_id===j.id&&p.pid===s.pid).map(p=>({x:p.time,seconds:p.update_seconds})),[{key:'seconds',name:'Update time',color:colors.blue,unit:' s'}],{time:true});
+ $('rows').innerHTML=j.evaluations.slice(-10).reverse().map(e=>'<tr>'+[num(e.completed_updates),pretty(e.stage),pct(e.success),pct(e.failure),pct(e.walking_retention),num(e.distance,2)+' m',Number.isFinite(e.arm_contact_steps)?num(e.arm_contact_steps,1)+' steps':'—',Number.isFinite(e.box_displacement)?num(e.box_displacement,3)+' m':'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
+ $('artifacts').innerHTML=j.artifacts.map(f=>`<p><strong>${esc(f.name)}</strong> · ${num(f.bytes/1048576,2)} MiB<br><small>${esc(date(f.modified))}</small></p>`).join('')||'<p>No checkpoint yet.</p>';
+ set('directory',j.run_dir);set('service',`Monitor PID ${data.monitor_pid} · refresh every ${data.interval_seconds}s · ${g.name||'GPU unavailable'}`);
+ set('queue-service',`Queue watcher: ${data.queue.alive?'alive':'inactive'} · ${pretty(data.queue.state)} · PID ${data.queue.pid??'—'}`);set('stamp','Last sample: '+date(data.sampled_at));freshness();
+}
+function freshness(){if(!data)return;const age=Math.max(0,Date.now()/1000-data.sampled_at),stale=age>data.interval_seconds*2+15;set('freshness',`Sample ${Math.floor(age)}s ago · refresh every ${data.interval_seconds}s`);set('connection',stale?'Telemetry is stale':'● Live telemetry');$('connection').style.color=stale?colors.orange:colors.green;}
+async function refresh(){if(busy)return;busy=true;$('refresh').disabled=true;try{const response=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('HTTP '+response.status);const next=await response.json();if(!next.sampled_at)throw Error('Waiting for first server sample');data=next;$('error').classList.add('hidden');render()}catch(error){set('error',`Cannot reach the monitor: ${error.message}. ${location.protocol==='file:'?'Open http://127.0.0.1:8766 to view live data.':'Last received data remains visible; check the monitor process.'}`);$('error').classList.remove('hidden');set('connection','Disconnected');$('connection').style.color=colors.red}finally{busy=false;$('refresh').disabled=false}}
+ $('queue').addEventListener('click',e=>{const b=e.target.closest('[data-job]');if(b){selected=b.dataset.job;render()}});
+ $('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,60000);setInterval(()=>{if($('error').classList.contains('hidden'))freshness()},1000);
+</script></body></html>
