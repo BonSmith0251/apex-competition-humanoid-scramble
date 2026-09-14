@@ -12,3 +12,8 @@ venv/
 .env
 .env.*
 !.env.template
+docs/review/baseline-run/replay_best_instance00.mp4
+docs/review/baseline-run/replay_best_instance04.mp4
+docs/review/baseline-run/replay_worst.mp4
+renders/*
+submission_3.onnx
