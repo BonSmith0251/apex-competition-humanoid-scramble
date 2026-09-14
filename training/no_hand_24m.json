@@ -1,0 +1,7 @@
+{
+  "plan": "docs/no-hand-24m-plan.md",
+  "jobs": [
+    {"id": "no_hand_24m", "run_dir": "out/no_hand_24m", "pass_rate": 0.9},
+    {"id": "no_hand_gpu_pilot", "run_dir": "out/no_hand_24m_pilot_training", "pass_rate": 0.95, "walking_retention": 0.95}
+  ]
+}

@@ -141,6 +141,7 @@ class ScrambleSprintEnv:
                           inputs=[self.d.qpos, self.d.qvel, self._target_wp, self._kp_wp,
                                   self._kd_wp, self._qadr_wp, self._vadr_wp, self.d.ctrl])
                 mjw.step(self.m, self.d)
+                self.after_physics_step()
 
         self._loop = _loop
         self.graph = None
@@ -157,6 +158,10 @@ class ScrambleSprintEnv:
 
     def make_rays(self):
         return RoomRays(self.device)
+
+    def after_physics_step(self):
+        """Optional training instrumentation, captured with the physics graph."""
+        pass
 
     # ------------------------------------------------------------------
     def _reset_idx(self, idx: torch.Tensor) -> None:

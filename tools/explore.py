@@ -27,7 +27,7 @@ import mujoco.viewer
 import numpy as np
 
 from env.course import (APRON_LEN, DASH_LEN, FIELD_LEN, FINISH_RISE, LEAP_COUNT, LEAP_GAP,
-                        LEAP_SIDE, LEAP_TOP, PLINTH_TOP, ROOM_LENGTH, TRACK_HALF_W, build_course)
+                        LEAP_SIDE, PLINTH_TOP, ROOM_LENGTH, TRACK_HALF_W, build_course)
 from env.sim import DEFAULT_ANGLES, FINISH_HEIGHT_TOL, START_X
 from tools.preview import _lit_model
 
@@ -52,7 +52,7 @@ def describe(seed: int) -> None:
     print(f"  box field    x={APRON_LEN:.0f} .. {APRON_LEN + FIELD_LEN:.0f}   "
           f"(red climb stacks only in the second half)")
     print(f"  dash floor   x={APRON_LEN + FIELD_LEN:.0f} .. {ROOM_LENGTH - 1:.0f}")
-    print(f"  leap chain   {LEAP_COUNT} boxes from x={leap_x0:.2f}, tops at z={PLINTH_TOP + LEAP_TOP:.2f}, "
+    print(f"  leap chain   {LEAP_COUNT} boxes from x={leap_x0:.2f}, tops at z={PLINTH_TOP + 2 * LEAP_SIDE[2]:.2f}, "
           f"{LEAP_GAP:.2f} m gaps, centred on y=0")
     print(f"  platform     x={ROOM_LENGTH - 1:.0f} .. {ROOM_LENGTH:.0f}, top z={PLINTH_TOP + FINISH_RISE:.2f}")
     print(f"  COMPLETED when pelvis x >= {ROOM_LENGTH:.0f} AND pelvis z >= "

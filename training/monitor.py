@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from urllib.request import urlopen
 
 from training.queue_training import ROOT, detached, process_alive, read_json, write_json
@@ -121,7 +122,9 @@ def collect_job(job, queue_job, now, history):
     raw = status.get("state", "not_started")
     if raw == "curriculum_passed":
         state = "completed"
-    elif raw in ("training", "initializing"):
+    elif raw == "audit_complete":
+        state = "baseline_measured"
+    elif raw in ("training", "initializing", "auditing", "evaluating"):
         state = "running" if alive else "needs_attention"
     elif raw == "not_started":
         state = queue_job.get("state", "queued")
@@ -130,7 +133,7 @@ def collect_job(job, queue_job, now, history):
     last_write = modified(directory / "status.json")
     started = modified(configs[-1]) if configs else None
     artifacts = []
-    for name in ("last.pt", "latest.onnx", "recovery.pt"):
+    for name in ("last.pt", "latest.onnx", "recovery.pt", "best.pt", "starting_actor_comparison.json", "audit_report.json", "episodes.jsonl"):
         path = directory / name
         if path.is_file():
             artifacts.append({"name": name, "bytes": path.stat().st_size, "modified": modified(path)})
@@ -146,9 +149,10 @@ def collect_job(job, queue_job, now, history):
 
 
 class Monitor:
-    def __init__(self, interval, port):
+    def __init__(self, interval, port, launch_token=None):
         self.interval = interval
         self.port = port
+        self.launch_token = launch_token
         self.lock = threading.Lock()
         self.snapshot = {}
         self.history = deque(json_lines(OUTPUT / "history.jsonl")[-1440:], maxlen=1440)
@@ -157,6 +161,8 @@ class Monitor:
     def sample(self):
         now = time.time()
         config = read_json(ROOT / "training" / "queue.json")
+        audit = read_json(ROOT / "training" / "no_hand_24m.json")
+        config["jobs"] = config.get("jobs", []) + audit.get("jobs", [])
         queue = read_json(ROOT / "out" / "training_queue" / "status.json")
         queued = {j["id"]: j for j in queue.get("jobs", [])}
         jobs = [collect_job(j, queued.get(j["id"], {}), now, self.history) for j in config.get("jobs", [])]
@@ -170,6 +176,7 @@ class Monitor:
         self.history.append(clean(point))
         snapshot = clean({"sampled_at": now, "sampled_at_iso": datetime.fromtimestamp(now, timezone.utc).isoformat(),
                           "interval_seconds": self.interval, "monitor_pid": os.getpid(),
+                          "launch_token": self.launch_token,
                           "queue": dict(queue, alive=process_alive(queue.get("pid"))),
                           "jobs": jobs, "gpu": gpu, "history": self.history})
         with self.lock:
@@ -224,6 +231,7 @@ def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--interval", type=int, default=60)
     parser.add_argument("--background", action="store_true")
+    parser.add_argument("--launch-token", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or args.interval < 1:
         parser.error("Provide a valid port and positive refresh interval")
@@ -233,14 +241,15 @@ def main():
         if process_alive(current.get("pid")):
             print(f"Monitor already running: {current.get('url')} (PID {current['pid']})")
             return
-        command = [sys.executable, "-u", "-m", "training.monitor", "--port", str(args.port), "--interval", str(args.interval)]
+        token = uuid.uuid4().hex
+        command = [sys.executable, "-u", "-m", "training.monitor", "--port", str(args.port), "--interval", str(args.interval), "--launch-token", token]
         pid = detached(command, OUTPUT)
         for _ in range(30):
             try:
                 with urlopen(f"http://127.0.0.1:{args.port}/api/status", timeout=1) as response:
                     status = json.load(response)
-                    if status.get("monitor_pid") == pid:
-                        print(f"Monitor running at http://127.0.0.1:{args.port} (PID {pid}), updates every {args.interval}s")
+                    if status.get("launch_token") == token:
+                        print(f"Monitor running at http://127.0.0.1:{args.port} (PID {status['monitor_pid']}), updates every {args.interval}s")
                         return
             except (OSError, ValueError):
                 pass
@@ -248,7 +257,7 @@ def main():
                 break
             time.sleep(0.5)
         raise SystemExit(f"Monitor did not become ready. See {OUTPUT / 'stderr.log'}")
-    monitor = Monitor(args.interval, args.port)
+    monitor = Monitor(args.interval, args.port, args.launch_token)
     server = LocalServer(("127.0.0.1", args.port), handler_for(monitor))
     # Also leave a discoverable HTML artifact beside the server's persisted telemetry.
     (OUTPUT / "index.html").write_bytes(TEMPLATE.read_bytes())

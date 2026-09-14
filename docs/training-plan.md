@@ -1,107 +1,188 @@
-# Box Scramble policy training plan
+# Box Scramble curriculum: stepping, jumping, and hand support
 
-Assumption: the goal is to train a simulated humanoid policy for this repository's competition. This is a proposed implementation and experiment plan; training has not been run.
+**Current priority:** the next model is limited to no-hand passage through x=24 m.
+See [the new no-hand 24 m plan](no-hand-24m-plan.md). The hand-assisted curriculum
+below is retained for a later model and is not the active training proposal.
 
-2026-09-13 implementation update: the walking/balance curriculum is now implemented
-in [training/README.md](../training/README.md), using the installed MuJoCo Warp GPU
-backend. The original planning notes below describe the starting point; follow the
-training guide for the current run, checks, checkpoints, and resume commands.
+**Design only — September 14, 2026.** This update changes the plan, not the
+training code or processes. Training stays stopped; the deleted queue configuration
+is not restored. All proposed heights, thresholds, and practice proportions below
+require feasibility checks before implementation. No new run is scheduled.
 
-Start by teaching the robot to cross the first clutter reliably. Develop the elevated-finish skill in short, separate practice episodes early, then combine the skills. Advance by measured results rather than a fixed number of training days.
+The robot should choose how to cross an obstacle: walk around it, step over it,
+use it as footing, nudge it aside, jump, or use its hands during mounting and landing.
+Stepping and controlled jumping are priorities. Pushing and hand contact are useful
+options, not actions to perform at every box.
 
-## What we have today
+The [original plan](training-plan-2026-09-13.md) is archived. [Revision 3](../training/BOX_SKILLS_V3.md)
+documents the existing implementation, which does not implement this proposed jump curriculum.
 
-- The current manifest is v0.1.5. Use executable code and the fixture for current behavior; parts of README.md and baseline/PROVENANCE.md describe older versions.
-- The latest saved local run reports **0.2872 score, 13.2 m mean furthest position, and 0/12 completions** at seed 1 and 2,000 steps. See [the run record](review/baseline-run/README_RUN.md). This used MuJoCo 3.12.0; the referee Dockerfile pins 3.11.0, so remeasure on matching physics before treating it as a comparison baseline.
-- Use `docs/review/baseline-run/walker22_from_baseline.onnx` as the initial reference. It walks with its legs, holds its arms at their default pose, and ignores terrain. The old `baseline/baseline.onnx` has the wrong interface.
-- The repository has simulation, evaluation, and export tools, but no reinforcement-learning training loop or curriculum wrapper.
-- The policy receives 136 observations and emits 22 joint actions every 20 ms. Actions are joint-position offsets: `target = DEFAULT_ANGLES + 0.25 * clip(action, -10, 10)`. They are not direct torques.
-- Submission: float32 `obs[batch,136]`, `state_in[batch,256]` to `action[batch,22]`, `state_out[batch,256]`; ONNX size at most 15 MB.
-- The fixture uses 12 instances, 2,000 steps (40 simulated seconds), and a 700-second suite budget. The running competition's supplied round input is authoritative; local evaluation does not enforce the referee's HTTP/wall-clock budget.
+## Constraints and evidence
 
-## What to train, in order
+- [Competition scoring](../env/scoring.py) rewards progress, completion and faster
+  completion. It gives no separate bonus for pushing, touching or jumping.
+- The policy gets the existing 136 observations: robot state, a 9×5 local height
+  scan, seven overhead rays and two hand-distance rays. It receives no separate
+  box identities, mass labels, colors or direct contact-force channels. Its
+  256-value recurrent state can carry interaction history.
+- Boxes are separate free bodies. Mass, friction, geometry and placement jointly
+  determine movability and support stability. Heavy does not automatically mean safe footing.
+- Arms and wrists are actuated, but fingers cannot grasp. Hand assistance means
+  contact/bracing with the available geometry, not gripping an edge with fingers.
+- Keep the competition's physics, control limits, upright and clearance gates.
+  Do not relax fall detection simply to make a mount appear successful.
 
-The thresholds below are proposed acceptance targets, not measured capabilities. For isolated skills, evaluate at least 100 episodes across held-out layouts and disturbances. Require the threshold on two successive evaluations before increasing difficulty.
+| Checkpoint | Result recorded at that time | Role in a future experiment |
+| --- | --- | --- |
+| `out/pushing_arm_support_v2/evaluated_300.pt` | 98.4% hand-push success; 100% walking retention | Hand-skill reference |
+| `out/pushing_arm_support_v3/evaluated_100.pt` | 100% foot-nudge, walking and hand-retention evaluation success | Candidate starting actor retaining both contact skills |
+| `out/pushing_arm_support_v3/evaluated_700.pt` | 92.2% 8 cm stepping success; 100% walking retention; 0% hand retention | Stepping reference, not an all-skills policy |
 
-| Stage | What the robot learns | How to practice | Advance when |
-|---|---|---|---|
-| 0. Establish a reference | Confirm the existing walker and simulator work | Rerun the saved walker; record failures and simulation throughput | Reproducible results, valid actions, and saved replays |
-| 1. Preserve walking | Balance, move forward, turn, sidestep, recover from small disturbances | Flat practice scene; varied heading and lateral starting positions; gradually add wind | At least 95% reach the 8 m apron end without falling |
-| 2. Clear clutter | Use the height scan to choose footing and routes | Start with a few low boxes and wide gaps; increase toward actual sampled sizes and density | At least 80% cross a 10 m practice field; full-course evaluation improves beyond the reference |
-| 3. Handle contact | Push light obstructions, brace with arms, step over or detour | One light box blocking a path, then several; vary mass and approach angle | At least 80% pass the obstruction and continue walking |
-| 4. Step up and land | Mount stable boxes, transfer weight, land without falling | Begin with low broad steps; progressively raise height and narrow footing; then introduce actual movable heavy boxes | At least 80% complete representative two-step sequences |
-| 5. Reach the finish | Mount a tall starting foothold, traverse the leap chain, reach the platform | Short episodes near the finish; gradually approach exact course geometry | At least 70% finish from realistic approach states under the unchanged gates |
-| 6. Connect the course | Switch naturally between routing, contact, and climbing | Full randomized 48 m course, mixed with earlier skill episodes | First held-out full-course completion, then target 50% completion across the validation suite |
-| 7. Improve the score | Finish faster and more reliably | Full-course runs under the actual step cap and disturbances | Higher mean official score without a material drop in completion rate |
+These are saved evaluation results, not proof of generalization. Re-evaluate the
+candidates on held-out resets before selection. The latest revision-3 run stopped
+at update 3,130 on the 16 cm stepping stage. Its latest evaluation showed foot
+contact but no qualifying top support and 0% success. Review the motion and support
+detector before treating this as a physical height limit.
 
-Run an early feasibility experiment for stages 4-5 after walking is stable. Do not spend the entire budget improving field traversal before discovering whether the finish is reachable.
+Use the foot-nudge checkpoint as an initial combined-skill candidate. A stepping
+teacher may help recover that skill; loading or averaging checkpoint weights is
+not a method for combining capabilities.
 
-The finish rises 1.6 m above the main floor. The fixed leap boxes have tops at 1.35 m: reaching the **first** tall box is a separate challenge from hopping between boxes. A policy trained only from a spawn on top has not solved the approach. Start from progressively earlier, physically valid approach states and ultimately from the floor.
+## Proposed curriculum
 
-Prioritize the fixed foothold route as an initial experiment because its geometry is repeatable. Its feasibility is unproven. Defer deliberate box stacking until simple contact and climbing work: the model has wrist/arm actuation but no actuated finger grasping. If the foothold route fails, inspect takeoff, first mount, landing, and terminal reasons before deciding whether to invest in repositioning boxes.
+Start each drill with one obstacle, broad footing, a clear landing area and no wind.
+Increase one difficulty variable at a time. Hand-support preparation can be practiced
+alongside elementary locomotion before combining it with jumping.
 
-## How to train it
+| Phase | Practice progression | Passing behavior |
+| --- | --- | --- |
+| 0. Re-establish the base | Walking, balance recovery, easy foot nudge and the previously passed hand task | Confirm retained skills and correct contact/support measurement |
+| 1. Probe and choose | Easy light boxes, then identical geometry with contrasting resistance | Nudge with foot or hand when useful; respond to movement or resistance; stay balanced |
+| 2. Stable stepping | Broad boxes at 8, 10, 12, 14, 16 cm; then 20 and 24 cm if successful | Foot placement on top, load transfer, step-down and upright continuation |
+| 3. Landing preparation | Controlled step-downs from broad 5 cm ledges, then 10 and 15 cm | Absorb descent, settle and resume walking without falling |
+| 4. Small hops | Flat-ground hops with roughly 3–5 cm foot clearance and little forward travel | Both feet leave support, then make a stable landing |
+| 5. Forward hops | Clear landing regions; proposed travel targets 10, 20, then 30 cm | Control takeoff, land in the intended region and recover |
+| 6. Low-obstacle jumps | Clear obstacles 5, 10, then 15 cm high; try 20 cm only after success | Clear the obstacle during the jump and land beyond it |
+| 7. Hand-support preparation | Begin near a known reachable 65–70 cm hand surface; lower in 4–5 cm increments; practice controlled knee bending | Establish useful support without collapse or reliance on finger grasp |
+| 8. Hand-assisted takeoff | Stable broad box; first mount height selected by feasibility checks, with 30–40 cm as candidate targets | Brace, unload the feet, propel toward the foothold, reposition/release hands and establish stable foot support |
+| 9. Hand-assisted landing | Already successful mounting heights with small approach variations | Use hand contact to stabilize landing, transfer support to feet, then release and recover |
+| 10. Combined higher-box mount | Combine takeoff and landing assistance; increase height by 2–5 cm; consider 45–50 cm only if feasible | Complete approach, assisted mount, landing and recovery under unchanged limits |
+| 11. Mixed route selection | Mixed height, mass, friction, gaps and alternative paths | Choose stepping, nudging, jumping, hand support or a detour based on successful passage |
+| 12. Full course and finish | Approach actual finish geometry from progressively earlier valid states, then from the course start | Improve held-out official completion and score |
 
-Use **recurrent PPO** as the first algorithm: collect simulated attempts, reward useful behavior, then update a policy to make successful actions more likely. Recurrence lets the policy use recent contact history when box mass and motion are not directly identified in the observation.
+The hand-assisted height targets are hypotheses, not a promised capability envelope.
+Select the first actual height by checking joint reach, body clearance, contact,
+balance and landing geometry. A higher surface can be easier for the hands to reach
+but harder for the feet to mount; those are separate difficulties.
 
-Implement one compact policy consuming all 136 observations. A reasonable initial design is an observation encoder, one 128-unit LSTM, and a 22-action head; its hidden and cell states fit exactly into the 256-value recurrent interface. A separate value network is used during training and omitted from export. This is a starting design, not a tuned winner.
+The course finish rises 1.6 m above the main floor. Small-box mastery does not imply
+a direct 1.6 m jump. Approaching and mounting the intermediate footholds requires
+its own feasibility work using the actual course geometry.
 
-Warm-start walking with imitation of the supplied walker on easy scenes, then reduce the imitation weight as PPO learns obstacles. The existing ONNX model is a teacher for action targets, not a checkpoint that can simply be resumed with an optimizer. `tools/make_walker22.py` provides a route to reconstruct the stock walker from original PyTorch weights if those are available. Keep arm exploration small initially and increase it during contact practice.
+## Hand assistance during takeoff and landing
 
-For recurrent PPO, preserve sequence order, use the correct initial hidden states for each sequence, and reset memory at episode boundaries. Start with 64-step training sequences; tune longer sequences if short memory limits contact or approach behavior. Use a maintained implementation as a reference rather than writing the algorithm from scratch: [PPO implementation details](https://iclr-blog-track.cleanrl.dev/2022/03/25/ppo-implementation-details/) covers core PPO and recurrent-policy handling.
+Train the components separately before requiring the complete sequence:
 
-Keep about 20-30% of practice episodes on already learned easier skills to detect and reduce forgetting. Increase one difficulty variable at a time: obstacle height, density, gap, or wind. Return to an easier level if success collapses.
+1. **Prepare and brace:** approach a reachable stable edge/top, bend the legs and
+   place a hand where the reaction force can assist support. Brushing a box is insufficient.
+2. **Assist takeoff:** coordinate leg extension and arm support as the feet leave
+   their original support. A hand may remain in contact: this is an assisted mount
+   or vault, not necessarily a fully unsupported ballistic jump.
+3. **Clear and reposition:** move the feet toward the landing region while controlling torso tilt.
+4. **Assist landing:** allow continuing or renewed hand contact to stabilize foot
+   arrival. This gets a separate drill so takeoff assistance does not stand in for landing skill.
+5. **Recover:** transfer support to the feet, release unnecessary hand contact,
+   settle and continue walking. Hanging indefinitely does not pass.
 
-## Rewards: what counts as a good attempt
+Mandatory hand milestones belong only in isolated assistance drills. In mixed
+navigation hands are optional; not every maneuver needs them in both phases.
+Compare assisted and unassisted behavior on the same cases and retain assistance
+when it improves completion, fall rate or time.
 
-The evaluator supplies an episode score, not a ready-made dense training reward. Add reward computation in the training wrapper while retaining the competition's score for evaluation.
+## Success definitions and advancement
 
-- Reward new forward progress, using the increase in maximum x-position. Going backward and forward over the same ground must not keep paying.
-- Give a substantial bonus for the actual `completed` terminal result. Use the official faster-finish score to refine speed once completion becomes repeatable.
-- For isolated skills, add one-time subgoal rewards for passing an obstruction or reaching a stable intended foothold. Remove dependence on training-only subgoal information from the deployed actor.
-- Penalize falls and out-of-bounds endings, with smaller regularizers for abrupt action changes and excessive effort. Track the separate reward terms so regularization cannot silently outweigh progress.
-- Avoid a large survival bonus that pays the robot to stand still, an unconditional push reward that pays it to shuffle boxes, or a permanent upright/height target that prevents crouching and jumping.
-- Keep all competition termination gates in the final training stage. In particular, the pelvis clearance ray and upright threshold can end a climbing attempt before a human would call it a fall. Inspect these failures explicitly.
+Track the sequence of events and support surfaces, not only height or contact counts.
 
-Reward weights need short experiments. Compare behavior and held-out official scores, not training reward alone.
+- **Unassisted jump:** confirm unloading plus both feet clear of their support for
+  an initial minimum of roughly 40–60 ms. Exclude ordinary single-leg swing and
+  falling off a ledge. Record takeoff and landing locations.
+- **Assisted mount:** both feet leave their original support with useful hand
+  assistance during the intended phase. Hand contact during this transition is allowed.
+- **Obstacle clearance:** foot trajectories clear the obstacle and reach the correct
+  destination. Hopping elsewhere then walking around does not pass a clearance drill.
+- **Stable landing:** verify foot support on the intended surface and controlled,
+  upright recovery for at least 0.5 seconds, extending to 1 second for later validation.
+  Then demonstrate 1–2 m of resumed walking where the scene permits.
+- **Useful hand support:** validate contact location and reaction force in the correct
+  phase, followed by a successful transition. Calibrate load thresholds and impact
+  limits using valid baseline motions and actuator limits. Never reward maximum force.
 
-## Training code to build first
+Evaluate at least 128 complete episodes spanning multiple held-out layouts/resets,
+twice consecutively, before promotion. Proposed starting gates:
 
-These are proposed new files, not commands that already exist:
+| Metric | Target |
+| --- | --- |
+| Elementary hop/landing success | At least 90% |
+| Harder assisted-mount success | At least 80% |
+| Falls in elementary landing drills | At most 5% |
+| Walking retention | At least 90% |
+| Relevant earlier skills | At least 80%, with at most a 10-percentage-point drop from their verified reference |
+| Invalid actions and simulation glitches | Zero |
+| Mixed-resistance passage | At least 80% separately in light and resistant groups |
 
-1. `training/env.py`: adapt `ParkourSim` to the trainer's environment API, add rewards and metrics, and distinguish terminal failures from training-only truncations. Bootstrap value estimates for artificial rollout cuts; treat the competition's actual finite horizon consistently.
-2. `training/curriculum.py`: create easy practice scenes and valid near-obstacle resets. Keep competition geometry unchanged for final evaluation. Reset physics, previous actions, progress counters, observations, and recurrent state consistently.
-3. `training/policy.py` and `training/train.py`: recurrent actor/value models, imitation warm-up, PPO, checkpoint/resume, seed logging, and validation scheduling.
-4. `training/export.py`: export deterministic actions and all required preprocessing/state updates into the ONNX graph; verify PyTorch/ONNX agreement over complete observation sequences.
+Report takeoff, clearance, landing and recovery rates separately. Also track landing
+speed, peak contact load, torso tilt, hand use in each phase, box translation/rotation,
+and time spent unsuccessfully pushing. Inspect failure videos before raising difficulty.
 
-Use independent simulator models per worker when changing wind or other model parameters. `_round_scene` caches a shared model within a process, and the simulator constructor writes `model.opt.wind`; multiple differently randomized environments must not overwrite each other's settings.
+## Reward design
 
-Match actuator ordering, observation scaling, PD gains, timestep, contact settings, and physics version to the referee. The code explicitly maps actuator order to joint addresses; a flat slice of joint state is incorrect for this robot.
+Make the completed sequence the main reward. Early shaping may pay for bounded
+approach progress, one verified takeoff, reaching the landing region, brief useful
+support and stable recovery. Stop paying after each milestone is achieved.
 
-## Compute and experiment budget
+Penalize falls, uncontrolled landing, excessive impact, abrupt control changes and
+prolonged failed attempts. Do not penalize all vertical motion or all contact: both
+are necessary. Do not equate box displacement with useful support; moving a landing
+surface away can make the maneuver worse.
 
-Hardware and available runtime are unknown. Begin with CPU MuJoCo rollouts using a small number of worker processes and measure transitions/second and memory on both easy scenes and the full box field. Policy updates can use a GPU if available, but this does not automatically accelerate the current simulator.
+Avoid rewards for repeated hopping during traversal, prolonged touching, or surviving
+without attempting the task. In mixed scenes remove mandatory action-type milestones
+and optimize progress, completion and time. A safe step should beat an unnecessary jump.
 
-Estimate runtime before large runs: `hours = control_transitions / measured_transitions_per_second / 3600`, then allow for optimization, validation, and model compilation. Use an initial 100,000-transition pilot to check throughput, reward behavior, and whether learning starts; this is a diagnostic budget, not a completion estimate.
+Numeric reward weights are deferred to implementation experiments. First compare
+successful recorded/scripted transitions with waiting, incidental brushing, bypassing
+a required drill and falling after takeoff. The bad examples must not outscore success.
 
-Only investigate GPU simulation if measured CPU throughput is too low for the available budget. MJX has backend differences and performance considerations, so benchmark the actual box-contact scene and test transfer back to the CPU referee before scaling up. See [MuJoCo's MJX documentation](https://mujoco.readthedocs.io/en/latest/mjx.html).
+## Prevent forgetting and test resistance honestly
 
-## Evaluation and checkpoints
+Reserve a proposed **35% of practice for earlier skills**: 15% walking/balance,
+10% stepping/landing and 10% hand/foot interaction. Use the other 65% for the current
+task. Rehearsal must actually train on earlier scenes, not merely evaluate them.
 
-Use separate training, validation, and final-test round seeds. Proposed split: training seeds from 1-9999, validation seeds 10001-10020, and final-test seeds 20001-20020. Never train on validation/test layouts. During iteration, use a fixed small validation subset; use all 20 validation seeds for milestone candidates and reserve final tests for selection completion.
+Freeze promotion when a relevant retention gate fails. Increase rehearsal or restore
+the last verified balanced checkpoint. Save both per-skill references and the best
+combined actor. The observed loss of hand skill during stepping makes this a required
+part of the next implementation.
 
-Measure mean official score, completion rate, mean and lower-tail maximum x, falls, stalls, failure locations, completed-run duration, and evaluation wall time. Break results down by round seed; many instances on one seed share one layout and do not establish layout generalization.
+For resistance learning, first vary mass at fixed shape and friction; then vary
+friction at fixed mass; finally mix both with varied geometry. Use matching geometry
+across resistance classes and held-out combinations. Do not reveal class labels to
+the actor or require probing when an obvious clear route makes it unnecessary.
 
-Compare candidate and reference on identical seeds, episode caps, instance counts, and physics versions. Run more than one training random seed before claiming a method is reliably better. Save the best model by held-out official score, plus a recent resumable checkpoint.
+Start assisted mounts on stable broad surfaces. Add slight motion or lower friction
+only after reliable landings. Later teach the robot to avoid unstable support. Passing
+mixed traversal alone does not prove that the policy internally classifies box mass.
 
-For final candidates, verify ONNX shapes/dtypes/size, finite recurrent outputs, sequence parity with the training policy, and actual player/referee execution under its CPU and wall-clock limits. Local scores skip serving overhead and can overstate deployable performance.
+## Before any implementation or launch
 
-## First concrete action
+Keep the existing MuJoCo Warp/recurrent-PPO stack and submission interface. The next
+implementation proposal must cover contact/flight detection, valid resets, actual
+rehearsal, retention gates and rollback, false-success tests, recurrent-state resets,
+CPU/GPU agreement, checkpoint export, and dashboard landing/support metrics.
 
-Rerun the compatible walker under matching dependencies, from the repository root:
+The RTX PRO 5000 Blackwell has 48 GB VRAM. The previous 1,024-environment setup is
+a benchmark starting point, not a guaranteed speed or fit for new scenes. Select a
+compute budget only after a short feasibility and throughput experiment, including
+compilation and validation overhead. There is no credible mastery ETA yet.
 
-```powershell
-python -m tools.local_eval docs/review/baseline-run/walker22_from_baseline.onnx -n 12 --max-steps 2000 --seed 1 --json reference_seed1.json --record runs/reference_seed1
-```
-
-Then implement the training wrapper and easy walking/clutter curriculum. The first deliverable is a trainable, exportable policy that preserves walking and beats the reference across held-out seeds. The first behavior target is **reliably clearing the first clutter**, followed by reaching 24 m on at least 80% of validation episodes; completion remains the ultimate target.
+**Next action requires a separate instruction to implement or start training.**

@@ -17,7 +17,7 @@
 <div id="notice" class="alert hidden"></div>
 <div class="grid">
 <div class="card"><div class="label">Latest evaluation success</div><div class="value" id="success">—</div><small id="success-sub"></small></div>
-<div class="card"><div class="label">Optimizer updates</div><div class="value" id="updates">—</div><small id="updates-sub"></small></div>
+<div class="card"><div class="label" id="updates-label">Optimizer updates</div><div class="value" id="updates">—</div><small id="updates-sub"></small></div>
 <div class="card"><div class="label">Remaining training budget · ETA</div><div class="value" id="eta">—</div><small id="eta-sub"></small></div>
 <div class="card"><div class="label">GPU utilization · whole device</div><div class="value" id="gpu">—</div><small id="gpu-sub"></small></div>
 </div>
@@ -41,7 +41,7 @@
 'use strict';
 const $=id=>document.getElementById(id), names={walking_balance:'Walking & balance',obstacle_navigation:'Obstacle navigation',pushing_arm_support:'Box interaction & traversal'};
 const colors={green:'#61deb3',blue:'#74a9ff',red:'#ff8495',orange:'#ffbf70'};
-let data=null,selected=null,busy=false;
+let data=null,selected=null,busy=false,userSelected=false;
 const pretty=s=>(s||'Awaiting stage').replaceAll('_',' ');
 const num=(n,d=0)=>Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
 const pct=n=>Number.isFinite(n)?num(n*100,1)+'%':'—';
@@ -71,7 +71,7 @@ function chart(id,rows,series,{time=false,max=null,threshold=null}={}){
 function legend(id,series){$(id).innerHTML=series.map(s=>`<span><i class="dot" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}
 function render(){
  if(!data?.jobs?.length)return;
- if(!selected)selected=(data.jobs.find(j=>j.state==='running')||data.jobs.find(j=>j.state==='needs_attention')||data.jobs.at(-1)).id;
+ if(!selected||!userSelected)selected=(data.jobs.find(j=>j.state==='running')||data.jobs.find(j=>j.state==='needs_attention')||data.jobs.at(-1)).id;
  $('content').classList.remove('hidden');
  $('queue').innerHTML=data.jobs.map((j,i)=>`<button class="job ${j.id===selected?'selected':''}" data-job="${esc(j.id)}" aria-pressed="${j.id===selected}"><span class="badge ${esc(j.state)}">${i+1} / ${data.jobs.length} · ${esc(pretty(j.state))}</span><strong>${esc(names[j.id]||pretty(j.id))}</strong><small>${esc(pretty(j.status.stage))}</small></button>`).join('');
  const j=data.jobs.find(j=>j.id===selected)||data.jobs[0],s=j.status,e=j.last_evaluation||{},g=data.gpu,a=j.args||{},eta=j.eta;
@@ -100,23 +100,48 @@ function render(){
  if(target.mode==='foot')set('targets',`Goal: ≥ ${target.contact_steps} foot-contact steps, ≥ ${target.push_distance} m foot-driven movement, then upright hold. Hand contact is optional. Walking retention ≥ ${pct(j.retention_target)}.`);
  if(target.mode==='step')set('targets',`Goal: ≥ ${target.support_steps} measured foot-support steps on the box top, then upright passage beyond x=${target.goal_x} m. Moving the box is not required.`);
  if(target.mode==='choice')set('targets',`Goal: upright passage beyond x=${target.goal_x} m. Push, step over, or go around; no mandatory contact. Both light and heavy groups must reach ${pct(j.pass_rate)} success.`);
- const rows=j.evaluations.map(e=>({...e,x:e.completed_updates,success:Number.isFinite(e.success)?e.success*100:null,failure:Number.isFinite(e.failure)?e.failure*100:null,walking_retention:Number.isFinite(e.walking_retention)?e.walking_retention*100:null,contact_rate:Number.isFinite(e.contact_rate)?e.contact_rate*100:null}));
+ const audit=j.id==='no_hand_24m';set('updates-label',audit?'Baseline audit episodes':'Optimizer updates');
+ if(j.id==='no_hand_gpu_pilot'){
+  set('title','No-hand GPU pilot · Walking, recovery & 8 cm stepping');
+  $('metrics').innerHTML=metric('Walking success',pct(e.success))+metric('8 cm step retention',pct(e.step_retention))+metric('Harder recovery',pct(e.hard_success))+metric('Any hand contact',pct(e.any_hand_contact_rate))+metric('Physics glitches',pct(e.glitch))+metric('24 m benchmark','Not evaluated');
+  set('targets',`Practice mix: 60% walking/recovery, 30% 8 cm stepping, 10% harder recovery. Gates: walking ≥95%, stepping ≥${pct(e.step_retention_target??.9)}, harder recovery ≥85%; twice consecutively on 128 episodes per task. This pilot does not establish 24 m success.`);
+  if(s.state==='initializing'||s.state==='evaluating'){set('eta',s.state==='initializing'?'GPU setup':'Evaluating');set('eta-sub','Comparing actors or checking retained skills');}
+ }
+ if(audit){
+  set('title','No-hand 24 m · Stage 0 baseline audit');
+  set('updates',num(s.completed_episodes));set('updates-sub',`${num(s.total_episodes)} planned · ${pretty(s.candidate)} · layout ${s.layout_seed??'—'}`);
+  set('eta',s.state==='audit_complete'?'Audit finished':'Measuring baselines');set('eta-sub','Optimizer training has not started');
+  set('success-sub',`${pretty(e.candidate)} · ${num(e.episodes)} matched-course attempts · strict no-contact success`);
+  $('budget').value=s.total_episodes?100*s.completed_episodes/s.total_episodes:0;
+  set('budget-sub',`${num(s.completed_episodes)} / ${num(s.total_episodes)} baseline episodes`);
+  set('eta-note',s.note||'Original full scenes; 40-second prefix cap.');
+  set('eval-sub',`${pretty(e.candidate)} · ${num(e.episodes)} episodes`);
+  $('metrics').innerHTML=metric('Any hand/forearm contact',pct(e.any_hand_contact_rate))+metric('Support (provisional)',pct(e.support_rate_provisional))+metric('Median clean arrival',Number.isFinite(e.median_arrival_seconds)?num(e.median_arrival_seconds,1)+' s':'Pending success')+metric('90th percentile arrival',Number.isFinite(e.p90_arrival_seconds)?num(e.p90_arrival_seconds,1)+' s':'Pending success')+metric('Lower-tail world x',num(e.lower_tail_x,2)+' m')+metric('Official score','Not evaluated');
+  for(const [mark,rate] of Object.entries(e.reach_rates||{}))$('metrics').innerHTML+=metric(`Reach ${mark} m`,pct(rate));
+  set('targets','Reach world x=24 m and remain upright for 0.5 s. Strict success excludes force-bearing external hand/forearm contacts. Support thresholds await calibration. Each candidate uses identical layouts and disturbance instances.');
+  set('queue-service','No-hand plan active · baseline audit runs independently of the prior training queue.');
+ }
+ const rows=j.evaluations.map(e=>({...e,x:audit?e.completed_episodes:e.completed_updates,success:Number.isFinite(e.success)?e.success*100:null,failure:Number.isFinite(e.failure)?e.failure*100:null,walking_retention:Number.isFinite(e.walking_retention)?e.walking_retention*100:null,contact_rate:Number.isFinite(e.contact_rate)?e.contact_rate*100:null}));
  const rates=[{key:'success',name:'Success %',color:colors.green},{key:'failure',name:'Failure %',color:colors.red}];
  if(rows.some(r=>Number.isFinite(r.walking_retention)))rates.push({key:'walking_retention',name:'Walking retention %',color:colors.blue});
  if(j.id==='pushing_arm_support'&&rows.some(r=>Number.isFinite(r.contact_rate)))rates.push({key:'contact_rate',name:'Episodes with arm contact %',color:colors.orange});
  chart('success-chart',rows,rates,{max:100,threshold:j.pass_rate*100});legend('success-legend',rates);
  const contact=j.id==='pushing_arm_support';
  const skills=contact?[{key:'box_displacement',name:'Box movement (m)',color:colors.green,unit:' m'},{key:'arm_contact_steps',name:'Arm contact (steps)',color:colors.orange,unit:' steps'},{key:'foot_contact_steps',name:'Foot contact (steps)',color:colors.blue,unit:' steps'},{key:'support_steps',name:'Top support (steps)',color:colors.red,unit:' steps'}]:[{key:'distance',name:'Distance (m)',color:colors.blue,unit:' m'}];
- set('skill-chart-title',contact?'Contact, support & box movement':'Distance traveled');chart('skill-chart',j.evaluations.map(e=>({...e,x:e.completed_updates})),skills);legend('skill-legend',skills);
+ set('skill-chart-title',contact?'Contact, support & box movement':'Distance traveled');chart('skill-chart',j.evaluations.map(e=>({...e,x:audit?e.completed_episodes:e.completed_updates})),skills);legend('skill-legend',skills);
  chart('gpu-chart',data.history.map(p=>({x:p.time,usage:p.gpu?.utilization})),[{key:'usage',name:'GPU utilization',color:colors.green,unit:'%'}],{time:true,max:100});
  chart('pace-chart',data.history.filter(p=>p.job_id===j.id&&p.pid===s.pid).map(p=>({x:p.time,seconds:p.update_seconds})),[{key:'seconds',name:'Update time',color:colors.blue,unit:' s'}],{time:true});
  $('rows').innerHTML=j.evaluations.slice(-10).reverse().map(e=>'<tr>'+[num(e.completed_updates),pretty(e.stage),pct(e.success),pct(e.failure),pct(e.walking_retention),num(e.distance,2)+' m',Number.isFinite(e.arm_contact_steps)?num(e.arm_contact_steps,1)+' steps':'—',Number.isFinite(e.box_displacement)?num(e.box_displacement,3)+' m':'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
  $('artifacts').innerHTML=j.artifacts.map(f=>`<p><strong>${esc(f.name)}</strong> · ${num(f.bytes/1048576,2)} MiB<br><small>${esc(date(f.modified))}</small></p>`).join('')||'<p>No checkpoint yet.</p>';
  set('directory',j.run_dir);set('service',`Monitor PID ${data.monitor_pid} · refresh every ${data.interval_seconds}s · ${g.name||'GPU unavailable'}`);
- set('queue-service',`Queue watcher: ${data.queue.alive?'alive':'inactive'} · ${pretty(data.queue.state)} · PID ${data.queue.pid??'—'}`);set('stamp','Last sample: '+date(data.sampled_at));freshness();
+ set('queue-service',audit?'No-hand plan active · baseline audit runs independently of the prior training queue.':`Queue watcher: ${data.queue.alive?'alive':'inactive'} · ${pretty(data.queue.state)} · PID ${data.queue.pid??'—'}`);set('stamp','Last sample: '+date(data.sampled_at));freshness();
+ if(audit){
+  $('rows').innerHTML=Object.entries(s.candidate_summaries||{}).map(([name,r])=>'<tr>'+[pretty(name),num(r.episodes),pct(r.success),pct(r.failure),'Pending',num(r.distance,2)+' m',pct(r.any_hand_contact_rate),'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
+  const headings=$('rows').closest('table').querySelectorAll('th');headings[0].textContent='Candidate';headings[1].textContent='Episodes';headings[6].textContent='Hand contact rate';
+ }
 }
 function freshness(){if(!data)return;const age=Math.max(0,Date.now()/1000-data.sampled_at),stale=age>data.interval_seconds*2+15;set('freshness',`Sample ${Math.floor(age)}s ago · refresh every ${data.interval_seconds}s`);set('connection',stale?'Telemetry is stale':'● Live telemetry');$('connection').style.color=stale?colors.orange:colors.green;}
 async function refresh(){if(busy)return;busy=true;$('refresh').disabled=true;try{const response=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('HTTP '+response.status);const next=await response.json();if(!next.sampled_at)throw Error('Waiting for first server sample');data=next;$('error').classList.add('hidden');render()}catch(error){set('error',`Cannot reach the monitor: ${error.message}. ${location.protocol==='file:'?'Open http://127.0.0.1:8766 to view live data.':'Last received data remains visible; check the monitor process.'}`);$('error').classList.remove('hidden');set('connection','Disconnected');$('connection').style.color=colors.red}finally{busy=false;$('refresh').disabled=false}}
- $('queue').addEventListener('click',e=>{const b=e.target.closest('[data-job]');if(b){selected=b.dataset.job;render()}});
+ $('queue').addEventListener('click',e=>{const b=e.target.closest('[data-job]');if(b){selected=b.dataset.job;userSelected=true;render()}});
  $('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,60000);setInterval(()=>{if($('error').classList.contains('hidden'))freshness()},1000);
 </script></body></html>
