@@ -1,10 +1,11 @@
 # Training queue
 
-**September 14 update:** walking and navigation have passed. The original pushing
-run was stopped and preserved. The active pushing run is now
-`out/pushing_arm_support_v2`, with five stages and evaluation every 50 updates;
-see [PUSHING_V2.md](PUSHING_V2.md) for the current rewards and curriculum. The
-three-stage pushing description below documents the superseded first run.
+**September 14 update:** walking and navigation have passed. Both prior pushing
+runs were stopped and preserved. The active run is now
+`out/pushing_arm_support_v3`, starting from revision 2's successful stage-2 checkpoint.
+It teaches foot nudging, stable stepping, gradual hand reaching and mixed light/heavy
+traversal, with evaluation every 50 updates. See [BOX_SKILLS_V3.md](BOX_SKILLS_V3.md).
+The three-stage pushing description below documents the superseded first run.
 
 The queue watches the current walking run and starts one follow-on run at a time:
 

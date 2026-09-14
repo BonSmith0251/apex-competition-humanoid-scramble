@@ -9,7 +9,7 @@ import torch
 import warp as wp
 
 from training.train_walk import ROOT
-from training.contact_curriculum import CURRICULA, scene
+from training.contact_curriculum import CURRICULA, PUSHING_V2, scene
 from training.scramble import contract as C
 from training.scramble.contact_env import ContactEnv
 
@@ -18,7 +18,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--all-levels", action="store_true")
     args = parser.parse_args()
-    env = ContactEnv("pushing_arm_support", num_envs=4, evaluation=True)
+    with patch.dict(CURRICULA, pushing_arm_support=PUSHING_V2):
+        env = ContactEnv("pushing_arm_support", num_envs=4, evaluation=True)
     S = C.ref_sim
     with patch.object(S, "_round_scene", return_value=(env.mjm, [], [])):
         cpu = S.ParkourSim(S.instance_spec(0, 12, 7))

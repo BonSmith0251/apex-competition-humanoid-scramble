@@ -12,9 +12,9 @@ from .box_rays import BoxRays
 
 
 class ContactEnv(ScrambleSprintEnv):
-    def __init__(self, family, stage=0, num_envs=1024, seed=23, evaluation=False):
+    def __init__(self, family, stage=0, num_envs=1024, seed=23, evaluation=False, stage_config=None):
         self.family, self.stage_index = family, stage
-        self.stage = CURRICULA[family][stage]
+        self.stage = stage_config or CURRICULA[family][stage]
         self.pushing = family == "pushing_arm_support"
         self.evaluation = evaluation
         self.force_empty = False
@@ -23,10 +23,13 @@ class ContactEnv(ScrambleSprintEnv):
                          wind_max=self.stage.wind, friction_range=(0.8, 1.0),
                          njmax=512, nacon_per_world=160, mempool_reserve_gib=2,
                          scene_xml=scene(self.stage, self.pushing))
-        self.sensor_forces = wp.to_torch(self.d.sensordata).reshape(num_envs, 4, 3)
+        self.sensor_forces = wp.to_torch(self.d.sensordata).reshape(num_envs, -1, 3)
         self.start_position = torch.zeros(num_envs, 2, device=self.device)
         self.initial_box = torch.zeros(num_envs, 2, device=self.device)
         self.arm_contact_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        self.foot_contact_steps = torch.zeros_like(self.arm_contact_steps)
+        self.support_steps = torch.zeros_like(self.arm_contact_steps)
+        self.support_streak = torch.zeros_like(self.arm_contact_steps)
         self.goal_hold = torch.zeros_like(self.arm_contact_steps)
         self.max_displacement = torch.zeros(num_envs, device=self.device)
         self.last_proximity = torch.zeros(num_envs, device=self.device)
@@ -37,7 +40,25 @@ class ContactEnv(ScrambleSprintEnv):
     def make_rays(self):
         self.box_qadr = [self.mjm.joint(f"box_joint_{i}").qposadr[0] for i in range(self.stage.count)]
         self.box_bids = [self.mjm.body(f"box_{i}").id for i in range(self.stage.count)]
+        self.feet = [self.mjm.body(f"{side}_ankle_roll_link").id for side in ("left", "right")]
+        self.active_box = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self.world_ids = torch.arange(self.num_envs, device=self.device)
+        self.box_adr_tensor = torch.tensor(self.box_qadr, device=self.device)
+        self.box_bid_tensor = torch.tensor(self.box_bids, device=self.device)
         return BoxRays(self)
+
+    def _box_xy(self):
+        adr = self.box_adr_tensor[self.active_box]
+        return torch.stack((self.qpos[self.world_ids, adr], self.qpos[self.world_ids, adr+1]), -1)
+
+    def _box_pose(self):
+        bids = self.box_bid_tensor[self.active_box]
+        return self.xpos[self.world_ids, bids], self.xmat[self.world_ids, bids]
+
+    def _contact_forces(self):
+        if self.stage.mode == "hand":
+            return self.sensor_forces
+        return self.sensor_forces.reshape(self.num_envs, self.stage.count, 6, 3)[self.world_ids, self.active_box]
 
     def _reset_idx(self, idx):
         super()._reset_idx(idx)
@@ -53,11 +74,16 @@ class ContactEnv(ScrambleSprintEnv):
             torch.rand(n, device=self.device) < 0.15)
         if self.force_empty:
             empty[:] = True
+        self.active_box[idx] = (torch.randint(0, 2, (n,), device=self.device)
+                                if self.stage.mode == "choice" else 0)
         for i, (adr, box) in enumerate(zip(self.box_qadr, self.box_specs)):
             xy = torch.tensor([box["x"], box["y"]], device=self.device).expand(n, 2).clone()
+            if self.stage.mode == "choice":
+                xy[:, 0], xy[:, 1] = self.stage.box_x, 0.0
             xy += (torch.rand(n, 2, device=self.device) * 2 - 1) * self.stage.spawn_jitter
             # Empty-room retention episodes park the boxes beyond the local practice course.
-            xy[:, 0] = torch.where(empty, 25.0 + i * 1.5, xy[:, 0])
+            parked = empty | ((self.active_box[idx] != i) if self.stage.mode == "choice" else False)
+            xy[:, 0] = torch.where(parked, 25.0 + i * 1.5, xy[:, 0])
             self.qpos[idx, adr:adr + 2] = xy
             self.qpos[idx, adr + 2] = C.PLINTH_TOP + box["half_height"] + 0.002
             angle = (torch.rand(n, device=self.device) * 2 - 1) * 0.20
@@ -69,10 +95,10 @@ class ContactEnv(ScrambleSprintEnv):
         self.target[idx] = self.default_angles
         if hasattr(self, "start_position"):
             self.start_position[idx] = self.qpos[idx, :2]
-            self.initial_box[idx] = self.qpos[idx, self.box_qadr[0]:self.box_qadr[0] + 2]
+            self.initial_box[idx] = self._box_xy()[idx]
             self.furthest_box_x[idx] = self.initial_box[idx, 0]
             self.retention[idx] = empty
-            for name in ("arm_contact_steps", "goal_hold", "max_displacement", "last_proximity"):
+            for name in ("arm_contact_steps", "foot_contact_steps", "support_steps", "support_streak", "goal_hold", "max_displacement", "last_proximity"):
                 getattr(self, name)[idx] = 0
 
     def reset_all(self):
@@ -81,17 +107,18 @@ class ContactEnv(ScrambleSprintEnv):
         self.last_proximity.copy_(self._proximity())
         return self.get_observations()
 
-    def _wrist_surface_distance(self):
+    def _wrist_surface_distance(self, feet=False):
         """Distance to the nearest point on the moving, rotated target box."""
-        center = self.xpos[:, self.box_bids[0]]
-        rotation = self.xmat[:, self.box_bids[0]]
-        local = torch.einsum("nwi,nij->nwj", self.xpos[:, self.wrists] - center[:, None], rotation)
+        center, rotation = self._box_pose()
+        local = torch.einsum("nwi,nij->nwj", self.xpos[:, self.feet if feet else self.wrists] - center[:, None], rotation)
         box = self.box_specs[0]
         half = local.new_tensor([box["half"], box["half"], box["half_height"]])
         return (local.abs() - half).clamp(min=0).norm(dim=-1).amin(-1)
 
     def _proximity(self):
-        return torch.exp(-PUSH_REWARD["potential_decay"] * self._wrist_surface_distance())
+        if self.stage.mode == "choice":
+            return torch.zeros(self.num_envs, device=self.device)
+        return torch.exp(-PUSH_REWARD["potential_decay"] * self._wrist_surface_distance(feet=self.stage.mode in ("foot", "step")))
 
     def _privileged(self):
         return torch.cat([super()._privileged(),
@@ -118,19 +145,38 @@ class ContactEnv(ScrambleSprintEnv):
         progress_speed = ((self.max_x - previous_max) / C.CTRL_DT).clamp(0, 1.2)
 
         # These forces come from actual contacts involving box 0 and wrists/forearms.
-        touching = self.sensor_forces.norm(dim=-1).amax(-1) > 1.0
-        old_contact = self.arm_contact_steps.clone()
-        self.arm_contact_steps += touching.long()
-        box_xy = q[:, self.box_qadr[0]:self.box_qadr[0] + 2]
+        forces = self._contact_forces().norm(dim=-1)
+        arm_touch = forces[:, :4].amax(-1) > 1.0
+        foot_touch = (forces[:, 4:].amax(-1) > 1.0 if self.stage.mode != "hand" else torch.zeros_like(arm_touch))
+        touching = foot_touch if self.stage.mode == "foot" else arm_touch | foot_touch if self.stage.mode == "choice" else arm_touch
+        contacts = self.foot_contact_steps if self.stage.mode == "foot" else self.arm_contact_steps
+        old_contact = contacts.clone()
+        self.arm_contact_steps += arm_touch.long()
+        self.foot_contact_steps += foot_touch.long()
+        box_xy = self._box_xy()
         old_displacement = self.max_displacement.clone()
         # Credit only NEW forward movement during real arm contact. Leg-only pushes,
         # later coasting, and repeatedly moving the box back and forth cannot earn it.
         novel_push = (box_xy[:, 0] - self.furthest_box_x).clamp(min=0)
         self.furthest_box_x.copy_(torch.maximum(self.furthest_box_x, box_xy[:, 0]))
         self.max_displacement.add_(novel_push * touching * ~self.retention)
-        touched_enough = self.arm_contact_steps >= self.stage.contact_steps
+        touched_enough = contacts >= self.stage.contact_steps
         displaced_enough = self.max_displacement >= self.stage.push_distance
         skill_met = (touched_enough & displaced_enough) | self.retention
+        old_support = self.support_steps.clone()
+        if self.stage.mode == "step":
+            center, box_rotation = self._box_pose()
+            foot_local = torch.einsum("nwi,nij->nwj", self.xpos[:, self.feet] - center[:, None], box_rotation)
+            box = self.box_specs[0]
+            on_top = ((foot_local[:, :, :2].abs() <= box["half"] + 0.04).all(-1)
+                      & (foot_local[:, :, 2] >= box["half_height"] + 0.01)
+                      & (forces[:, 4:] > 20))
+            supporting = on_top.any(-1) & (box_rotation[:, 2, 2] > 0.95) & ~failure
+            self.support_streak.copy_(torch.where(supporting, self.support_streak + 1, 0))
+            self.support_steps.copy_(torch.maximum(self.support_steps, self.support_streak))
+            skill_met = (self.support_steps >= self.stage.support_steps) | self.retention
+        elif self.stage.mode == "choice":
+            skill_met = torch.ones_like(skill_met)  # traversal, not compulsory probing/pushing
         position_met = (q[:, 0] >= self.stage.goal_x) | (self.stage.interaction_only & ~self.retention)
         reached = position_met & skill_met & (R[:, 2, 2] > 0.85) & ~failure
         self.goal_hold.copy_(torch.where(reached, self.goal_hold + 1, torch.zeros_like(self.goal_hold)))
@@ -154,7 +200,7 @@ class ContactEnv(ScrambleSprintEnv):
                 cfg["gamma"] * torch.where(dones, 0.0, proximity) - self.last_proximity)
             self.last_proximity.copy_(proximity)
             contact_milestone = (old_contact < self.stage.contact_steps) & touched_enough & ~self.retention
-            new_contacts = self.arm_contact_steps.clamp(max=self.stage.contact_steps) - old_contact.clamp(max=self.stage.contact_steps)
+            new_contacts = contacts.clamp(max=self.stage.contact_steps) - old_contact.clamp(max=self.stage.contact_steps)
             forward = (q[:, 0].clamp(max=self.stage.goal_x) - previous_max.clamp(max=self.stage.goal_x)).clamp(min=0)
             onward = forward * skill_met * (not self.stage.interaction_only)
             # Replace the sprint objective in interaction episodes. Keep the existing
@@ -173,6 +219,12 @@ class ContactEnv(ScrambleSprintEnv):
                 - 0.15 * (q[:, 1].abs() - 2.4).clamp(min=0).square()
                 - 0.15 * (v[:, 0] - 1.2).clamp(min=0).square()
                 - cfg["timeout_penalty"] * ((self.steps >= self.max_episode_length) & ~success & ~failure))
+            if self.stage.mode in ("step", "choice"):
+                # Shape bounded progress to the exit; do not require displacing stable footing.
+                interaction_reward += cfg["traversal_per_meter"] * forward.clamp(max=0.03)
+                interaction_reward -= cfg["onward_per_meter"] * onward.clamp(max=0.03)
+                interaction_reward -= cfg["push_per_meter"] * (self.max_displacement-old_displacement).clamp(max=0.03)
+                interaction_reward += cfg["support_step"] * (self.support_steps.clamp(max=self.stage.support_steps) - old_support.clamp(max=self.stage.support_steps))
             reward = torch.where(self.retention, reward, interaction_reward)
         reward += ((PUSH_REWARD["success_bonus"] if self.pushing else 30) * success.float()
                    - (PUSH_REWARD["failure_penalty"] if self.pushing else 20) * failure.float())
@@ -181,6 +233,10 @@ class ContactEnv(ScrambleSprintEnv):
                   "failure": failure.clone(), "glitch": glitch.clone(),
                   "distance": torch.nan_to_num(q[:, 0] - self.start_position[:, 0]).clone(),
                   "arm_contact_steps": self.arm_contact_steps.clone(),
+                  "foot_contact_steps": self.foot_contact_steps.clone(), "support_steps": self.support_steps.clone(),
+                  "foot_contact_rate": self.foot_contact_steps > 0,
+                  "support_rate": self.support_steps >= max(1, self.stage.support_steps),
+                  "heavy_box": self.active_box == 1,
                   "box_displacement": self.max_displacement.clone(), "episode_steps": self.steps.clone(),
                   "contact_rate": self.arm_contact_steps > 0,
                   "push_rate": displaced_enough.clone(),

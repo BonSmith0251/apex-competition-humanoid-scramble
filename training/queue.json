@@ -22,9 +22,10 @@
     },
     {
       "id": "pushing_arm_support",
-      "run_dir": "out/pushing_arm_support_v2",
+      "run_dir": "out/pushing_arm_support_v3",
+      "warm_start": "out/pushing_arm_support_v2/evaluated_300.pt",
       "prerequisite": "obstacle_navigation",
-      "final_stage": "arm_supported_passage",
+      "final_stage": "mixed_box_traversal",
       "eval_every": 50,
       "pass_rate": 0.8,
       "walking_retention": 0.9,

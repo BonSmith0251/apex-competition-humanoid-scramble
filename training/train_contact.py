@@ -12,7 +12,7 @@ import time
 import torch
 
 from training.train_walk import ROOT, StopTraining, WalkingRunner, replace_with_retry, write_json
-from training.contact_curriculum import CURRICULA, ContactStage, settings, reward_settings
+from training.contact_curriculum import CURRICULA, PUSHING_V2, ContactStage, settings, reward_settings
 from training.ppo_config import train_cfg
 from training.scramble.contact_env import ContactEnv
 from training.export_onnx import export
@@ -45,7 +45,8 @@ def evaluate(policy, env, seed=200023, empty=False):
             policy.reset()
             seen = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
             rows = {key: [] for key in ("success", "failure", "glitch", "distance", "arm_contact_steps",
-                                       "box_displacement", "episode_steps", "contact_rate", "push_rate", "wrist_distance")}
+                                       "box_displacement", "episode_steps", "contact_rate", "push_rate", "wrist_distance",
+                                       "foot_contact_steps", "foot_contact_rate", "support_steps", "support_rate", "heavy_box")}
             for _ in range(env.max_episode_length):
                 obs, _, done, extras = env.step(policy.act_inference(obs))
                 first = done & ~seen
@@ -58,6 +59,12 @@ def evaluate(policy, env, seed=200023, empty=False):
                     break
             assert bool(seen.all()), "Incomplete evaluation episodes"
             result = {key: float(torch.cat(values).mean()) for key, values in rows.items()}
+            if env.stage.mode == "choice" and not empty:
+                heavy = torch.cat(rows["heavy_box"]).bool()
+                successes = torch.cat(rows["success"])
+                for label, mask in (("light", ~heavy), ("heavy", heavy)):
+                    result[label + "_episodes"] = int(mask.sum())
+                    result[label + "_success"] = float(successes[mask].mean()) if mask.any() else None
             result.update(stage=env.stage.name, stage_index=env.stage_index, family=env.family,
                           episodes=env.num_envs, seed=seed + env.stage_index, empty_room=empty)
             return result
@@ -116,6 +123,8 @@ def main():
     print(f"Creating {args.family} stage {stage} with {args.envs} worlds", flush=True)
     env = ContactEnv(args.family, stage, args.envs, args.seed)
     validation = ContactEnv(args.family, stage, args.eval_envs, 200023, evaluation=True)
+    hand_anchor = (ContactEnv(args.family, 1, args.eval_envs, 400023, evaluation=True,
+                              stage_config=PUSHING_V2[1]) if args.family == "pushing_arm_support" else None)
     runner = ContactRunner(env, cfg, str(run_dir), device="cuda", run_dir=run_dir, deadline=deadline)
     if args.resume:
         info = runner.load(str(checkpoint_path), map_location="cuda")
@@ -144,6 +153,13 @@ def main():
             runner.last_evaluation = measured
             passed = (measured["success"] >= env.stage.pass_rate and retained["success"] >= 0.90
                       and measured["glitch"] == 0 and retained["glitch"] == 0)
+            if env.stage.mode == "choice":
+                passed = passed and all(measured.get(k + "_success") is not None and
+                                        measured[k + "_success"] >= env.stage.pass_rate for k in ("light", "heavy"))
+            if hand_anchor is not None and (passed or measured["completed_updates"] % 250 == 0 or args.smoke):
+                anchor_result = evaluate(runner.alg.policy, hand_anchor, seed=400023)
+                measured["hand_retention"] = anchor_result["success"]
+                measured["hand_retention_glitch"] = anchor_result["glitch"]
             runner.passes = runner.passes + 1 if passed else 0
             with (run_dir / "evaluations.jsonl").open("a", encoding="utf-8") as file:
                 file.write(json.dumps(measured) + "\n")

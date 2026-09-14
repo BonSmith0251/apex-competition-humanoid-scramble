@@ -195,7 +195,7 @@ def main():
                     all_previous_passed = False
                 elif all_previous_passed and not job.get("existing"):
                     command = [sys.executable, "-u", "-m", "training.train_contact", "--family", job["id"],
-                               "--run-dir", str(run_dir), "--warm-start", str(ROOT / previous["run_dir"] / "last.pt"),
+                               "--run-dir", str(run_dir), "--warm-start", str(ROOT / job["warm_start"] if job.get("warm_start") else ROOT / previous["run_dir"] / "last.pt"),
                                "--envs", str(job["envs"]), "--eval-envs", str(job["eval_envs"]),
                                "--iterations", str(job["iterations"]), "--max-hours", str(job["max_hours"]),
                                "--eval-every", str(job.get("eval_every", 100))]
