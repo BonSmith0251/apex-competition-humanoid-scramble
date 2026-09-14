@@ -1,0 +1,110 @@
+[
+ {
+  "i": 0,
+  "wind": 6.3,
+  "dir": 33,
+  "reason": "timeout",
+  "dist": 17.36,
+  "steps": 2000,
+  "score": 0.3722
+ },
+ {
+  "i": 1,
+  "wind": 0.6,
+  "dir": 339,
+  "reason": "timeout",
+  "dist": 12.08,
+  "steps": 2000,
+  "score": 0.2639
+ },
+ {
+  "i": 2,
+  "wind": 0.9,
+  "dir": 139,
+  "reason": "timeout",
+  "dist": 12.1,
+  "steps": 2000,
+  "score": 0.2643
+ },
+ {
+  "i": 3,
+  "wind": 0.2,
+  "dir": 329,
+  "reason": "timeout",
+  "dist": 12.08,
+  "steps": 2000,
+  "score": 0.2639
+ },
+ {
+  "i": 4,
+  "wind": 6.4,
+  "dir": 12,
+  "reason": "timeout",
+  "dist": 16.96,
+  "steps": 2000,
+  "score": 0.3639
+ },
+ {
+  "i": 5,
+  "wind": 7.4,
+  "dir": 186,
+  "reason": "fell",
+  "dist": 11.92,
+  "steps": 751,
+  "score": 0.2607
+ },
+ {
+  "i": 6,
+  "wind": 4.7,
+  "dir": 253,
+  "reason": "fell",
+  "dist": 12.06,
+  "steps": 954,
+  "score": 0.2636
+ },
+ {
+  "i": 7,
+  "wind": 0.4,
+  "dir": 335,
+  "reason": "timeout",
+  "dist": 12.1,
+  "steps": 2000,
+  "score": 0.2644
+ },
+ {
+  "i": 8,
+  "wind": 6.5,
+  "dir": 173,
+  "reason": "fell",
+  "dist": 12.07,
+  "steps": 775,
+  "score": 0.2638
+ },
+ {
+  "i": 9,
+  "wind": 3.9,
+  "dir": 175,
+  "reason": "timeout",
+  "dist": 12.21,
+  "steps": 2000,
+  "score": 0.2665
+ },
+ {
+  "i": 10,
+  "wind": 7.4,
+  "dir": 289,
+  "reason": "timeout",
+  "dist": 12.74,
+  "steps": 2000,
+  "score": 0.2774
+ },
+ {
+  "i": 11,
+  "wind": 7.2,
+  "dir": 273,
+  "reason": "fell",
+  "dist": 14.89,
+  "steps": 1328,
+  "score": 0.3216
+ }
+]
