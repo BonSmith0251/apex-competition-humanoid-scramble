@@ -7,6 +7,14 @@ http://127.0.0.1:8766 samples and refreshes every 60 seconds. Optimizer training
 follows the baseline audit, detector calibration, retained-skill checks and pilots;
 those gates are not yet passed. Hand-assisted climbing and the elevated finish are deferred.
 
+**Execution update:** all 120 baseline attempts are complete, with no 16/24 m
+arrivals. Strict contact-detector fixtures passed on CPU and GPU. The first GPU
+learning pilot is implemented in [training/train_no_hand.py](../training/train_no_hand.py),
+with walking/recovery and 8 cm stepping rehearsal. See
+[NO_HAND_PILOT.md](../training/NO_HAND_PILOT.md) for its scope, budgets and gates.
+The pilot automatically compares starting actors, selects weights and trains;
+it does not require another manual launch between comparison and optimization.
+
 ## Objective and scope
 
 Train one recurrent policy to walk, run, choose routes, step onto/over boxes, jump,

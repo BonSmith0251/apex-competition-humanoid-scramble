@@ -124,6 +124,8 @@ def collect_job(job, queue_job, now, history):
         state = "completed"
     elif raw == "audit_complete":
         state = "baseline_measured"
+    elif raw == "pilot_passed":
+        state = "pilot_completed"
     elif raw in ("training", "initializing", "auditing", "evaluating"):
         state = "running" if alive else "needs_attention"
     elif raw == "not_started":

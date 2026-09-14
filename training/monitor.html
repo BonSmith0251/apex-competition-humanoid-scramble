@@ -39,7 +39,7 @@
 <footer><span>MuJoCo Warp · Recurrent PPO · RTX Blackwell</span><span id="stamp"></span></footer>
 </main><script>
 'use strict';
-const $=id=>document.getElementById(id), names={walking_balance:'Walking & balance',obstacle_navigation:'Obstacle navigation',pushing_arm_support:'Box interaction & traversal'};
+const $=id=>document.getElementById(id), names={walking_balance:'Walking & balance',obstacle_navigation:'Obstacle navigation',pushing_arm_support:'Box interaction & traversal',no_hand_24m:'No-hand 24 m · Baseline audit',no_hand_gpu_pilot:'No-hand · GPU learning pilot'};
 const colors={green:'#61deb3',blue:'#74a9ff',red:'#ff8495',orange:'#ffbf70'};
 let data=null,selected=null,busy=false,userSelected=false;
 const pretty=s=>(s||'Awaiting stage').replaceAll('_',' ');
@@ -101,6 +101,8 @@ function render(){
  if(target.mode==='step')set('targets',`Goal: ≥ ${target.support_steps} measured foot-support steps on the box top, then upright passage beyond x=${target.goal_x} m. Moving the box is not required.`);
  if(target.mode==='choice')set('targets',`Goal: upright passage beyond x=${target.goal_x} m. Push, step over, or go around; no mandatory contact. Both light and heavy groups must reach ${pct(j.pass_rate)} success.`);
  const audit=j.id==='no_hand_24m';set('updates-label',audit?'Baseline audit episodes':'Optimizer updates');
+ const headings=$('rows').closest('table').querySelectorAll('th');
+ ['Update','Stage','Success','Failure','Retention','Distance','Arm contact','Box movement'].forEach((label,index)=>headings[index].textContent=label);
  if(j.id==='no_hand_gpu_pilot'){
   set('title','No-hand GPU pilot · Walking, recovery & 8 cm stepping');
   $('metrics').innerHTML=metric('Walking success',pct(e.success))+metric('8 cm step retention',pct(e.step_retention))+metric('Harder recovery',pct(e.hard_success))+metric('Any hand contact',pct(e.any_hand_contact_rate))+metric('Physics glitches',pct(e.glitch))+metric('24 m benchmark','Not evaluated');
@@ -137,7 +139,7 @@ function render(){
  set('queue-service',audit?'No-hand plan active · baseline audit runs independently of the prior training queue.':`Queue watcher: ${data.queue.alive?'alive':'inactive'} · ${pretty(data.queue.state)} · PID ${data.queue.pid??'—'}`);set('stamp','Last sample: '+date(data.sampled_at));freshness();
  if(audit){
   $('rows').innerHTML=Object.entries(s.candidate_summaries||{}).map(([name,r])=>'<tr>'+[pretty(name),num(r.episodes),pct(r.success),pct(r.failure),'Pending',num(r.distance,2)+' m',pct(r.any_hand_contact_rate),'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
-  const headings=$('rows').closest('table').querySelectorAll('th');headings[0].textContent='Candidate';headings[1].textContent='Episodes';headings[6].textContent='Hand contact rate';
+  headings[0].textContent='Candidate';headings[1].textContent='Episodes';headings[6].textContent='Hand contact rate';
  }
 }
 function freshness(){if(!data)return;const age=Math.max(0,Date.now()/1000-data.sampled_at),stale=age>data.interval_seconds*2+15;set('freshness',`Sample ${Math.floor(age)}s ago · refresh every ${data.interval_seconds}s`);set('connection',stale?'Telemetry is stale':'● Live telemetry');$('connection').style.color=stale?colors.orange:colors.green;}
